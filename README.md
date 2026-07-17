@@ -15,6 +15,22 @@ AbleMeeting 是一个面向个人工作会议的原生 macOS 菜单栏会议助�
 - 长录音按时间分段，避免单次请求过大；网络请求支持取消和较长超时。
 - 首次启用本地说话人识别时下载约 28 MB 的 CAM++ ONNX 模型；声纹向量只保存在本机处理内存中。
 
+## 快速开始
+
+```bash
+swift test
+bash scripts/build-app.sh
+open dist/AbleMeeting.app
+```
+
+首次打开后：
+
+1. 在设置中保存 Xiaomi MiMo API Key，并点击“测试连接”。
+2. 在系统设置中允许 AbleMeeting 使用麦克风。
+3. 开始一场会议；首次启用说话人识别时会额外下载 CAM++ 模型。
+
+默认使用 `mimo-v2.5-asr` 进行转写、使用 `mimo-v2.5` 生成总结。API Key 不需要写入源码或 `.env` 文件。
+
 ## 明确边界
 
 这些边界是需求的一部分，不是未完成项：
@@ -26,6 +42,22 @@ AbleMeeting 是一个面向个人工作会议的原生 macOS 菜单栏会议助�
 - MiMo ASR 负责文字识别，不负责输出 speaker 标签；AbleMeeting 使用本地 CAM++ 声纹嵌入、3 秒重叠窗口和离线余弦聚类校正，区分同一场会议中的 Speaker 1、Speaker 2。
 - 当前默认最多聚类两个匿名说话人，适合一对一或双人会议；超过两人的会议需要后续扩展聚类上限和持久化声纹档案。
 - 说话人识别失败时自动回退到普通 MiMo 转写，不会阻止会议处理；同一语音段内多人重叠说话时可能只能保留一个标签。
+
+## 说话人识别流程
+
+录音结束后，AbleMeeting 会先使用 `afconvert` 转换为 16 kHz、单声道、16-bit WAV，然后在本机执行：
+
+```text
+能量 VAD
+  → 3 秒重叠语音窗口
+  → 80 维 Kaldi-compatible Fbank
+  → CAM++ ONNX 声纹嵌入
+  → 全部窗口的余弦聚类校正
+  → Speaker 1 / Speaker 2 分段
+  → MiMo 分段转写
+```
+
+模型保存在 `~/Library/Application Support/AbleMeeting/Models/`。应用不会保存或上传声纹向量；只有检测到的主要语音段会发送给 MiMo。当前仍无法可靠处理同一语音段内的多人重叠讲话。
 
 ## 开发与运行
 
@@ -52,7 +84,8 @@ open dist/AbleMeeting.app
 ```text
 ~/Library/Application Support/AbleMeeting/
 ├── Audio/       # m4a 原始录音
-└── Meetings/   # 每条会议一份 JSON 元数据
+├── Meetings/    # 每条会议一份 JSON 元数据
+└── Models/      # 本地 CAM++ ONNX 模型
 ```
 
 API Key 保存在同一应用目录下的 `credentials.json`，目录权限为 700、文件权限为 600，不在项目目录中。删除会议时会同时删除对应的音频和元数据。
@@ -71,4 +104,13 @@ Sources/AbleMeeting/
 └── Views.swift             # 菜单栏、会议库、详情和设置界面
 ```
 
-实现上借鉴了 Meetily 的本地持久化、长任务分阶段处理、失败可恢复和 CAM++ 在线聚类思路，但保留了本项目 MD 中的 macOS 原生和麦克风单源边界；没有把系统音频、实时转写和跨平台运行时引入本项目。
+实现上借鉴了 Meetily 的本地持久化、长任务分阶段处理、失败可恢复和 CAM++ 聚类思路，但保留了本项目 MD 中的 macOS 原生和麦克风单源边界；没有把系统音频、实时转写和跨平台运行时引入本项目。
+
+## 验证
+
+```bash
+swift test                 # 运行模型、VAD、聚类和存储测试
+bash scripts/build-app.sh  # 构建可直接打开的 macOS App Bundle
+```
+
+测试覆盖旧会议 JSON 兼容、Fbank 维度、VAD 语音段、在线聚类、离线窗口校正和模型缓存路径。
