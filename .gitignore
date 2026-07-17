@@ -1,0 +1,8 @@
+.build/
+dist/
+.DS_Store
+*.xcodeproj/xcuserdata/
+*.xcworkspace/xcuserdata/
+.env
+.env.*
+!.env.example
